@@ -1,63 +1,158 @@
+// backend/src/server.js
+
 require('dotenv').config();
-const express = require('express');
-const cors = require('cors');
-const helmet = require('helmet');
+const express    = require('express');
+const cors       = require('cors');
+const helmet     = require('helmet');
+const rateLimit  = require('express-rate-limit');
+const path       = require('path');
+const errorHandler = require('../middleware/errorHandler'); 
+
+// Database utilities
+const {
+  initializeDatabase,
+  healthCheck,
+  closeConnection
+} = require('../utils/database');
+
+// Route modules
+const authRoutes     = require('../routes/auth');
+const reportRoutes   = require('../routes/reports');
+const planRoutes     = require('../routes/plans');
+const invoiceRoutes  = require('../routes/invoices');
+const paymentRoutes  = require('../routes/payments');
+const usageRoutes    = require('../routes/usage');
 
 const app = express();
-const PORT = process.env.PORT || 5000;
 
-// Middleware
+// Security headers
 app.use(helmet());
+
+// Rate limiting
+const limiter = rateLimit({
+  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS, 10) || 15 * 60 * 1000,
+  max:     parseInt(process.env.RATE_LIMIT_MAX_REQUESTS, 10) || 100
+});
+app.use(limiter);
+
+// CORS setup
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+  origin:      process.env.CORS_ORIGIN || 'http://localhost:3000',
   credentials: true
 }));
+
+// Body parsers
 app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Basic health check route
+// Serve static uploads
+app.use(
+  '/uploads',
+  express.static(path.join(__dirname, '..', 'uploads'))
+);
+
+// Health-check endpoint
+app.get('/health', async (req, res) => {
+  try {
+    const dbHealth = await healthCheck();
+    const ok       = dbHealth.status === 'healthy';
+    res
+      .status(ok ? 200 : 503)
+      .json({
+        status:      ok ? 'OK' : 'ERROR',
+        timestamp:   new Date().toISOString(),
+        environment: process.env.NODE_ENV,
+        database:    dbHealth
+      });
+  } catch (err) {
+    res.status(500).json({ status: 'ERROR', message: err.message });
+  }
+});
+
+// API root
 app.get('/', (req, res) => {
+  const v = process.env.API_VERSION || 'v1';
   res.json({
-    message: 'Telecom Billing Portal API',
-    version: '1.0.0',
-    status: 'healthy'
+    message:   'Telecom Billing Portal API',
+    version:   '1.0.0',
+    status:    'healthy',
+    endpoints: {
+      health:   '/health',
+      auth:     `/api/${v}/auth`,
+      reports:  `/api/${v}/reports`,
+      plans:    `/api/${v}/plans`,
+      invoices: `/api/${v}/invoices`,
+      payments: `/api/${v}/payments`,
+      usage:    `/api/${v}/usage`
+    }
   });
 });
 
-// API routes will be added here
-app.use('/api/v1', (req, res) => {
-  res.json({
-    message: 'API v1 endpoint',
-    availableRoutes: [
-      '/auth',
-      '/users',
-      '/bills',
-      '/payments',
-      '/usage',
-      '/dashboard'
-    ]
-  });
-});
+// Mount all API routers under /api/:version
+const API_VERSION = process.env.API_VERSION || 'v1';
+app.use(`/api/${API_VERSION}/auth`,     authRoutes);
+app.use(`/api/${API_VERSION}/reports`,  reportRoutes);
+app.use(`/api/${API_VERSION}/plans`,    planRoutes);
+app.use(`/api/${API_VERSION}/invoices`, invoiceRoutes);
+app.use(`/api/${API_VERSION}/payments`, paymentRoutes);
+app.use(`/api/${API_VERSION}/usage`,    usageRoutes);
 
-// Error handling middleware
-app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(500).json({
-    success: false,
-    message: 'Something went wrong!',
-    error: process.env.NODE_ENV === 'development' ? err.message : 'Internal server error'
-  });
-});
-
-// 404 handler
+// 404 handler for unmatched routes
 app.use('*', (req, res) => {
   res.status(404).json({
     success: false,
-    message: 'Route not found'
+    error:   'Route not found',
+    path:    req.originalUrl,
+    method:  req.method
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-  console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
-});
+// Global error handler
+app.use(errorHandler);
+
+// Bootstrap: initialize DB then start server
+const PORT = process.env.PORT || 8000;
+async function startServer() {
+  try {
+    console.log('🔄 Starting Telecom Billing Portal API...');
+    const connected = await initializeDatabase();
+    if (!connected) {
+      console.warn('⚠️ Database initialization failed – proceeding without DB.');
+    }
+    const server = app.listen(PORT, () => {
+      console.log(
+        `🚀 Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`
+      );
+    });
+
+    // Graceful shutdown
+    const shutdown = () => {
+      console.log('\n🔄 Shutdown signal received, closing server...');
+      server.close(async () => {
+        console.log('✅ HTTP server closed');
+        await closeConnection();
+        process.exit(0);
+      });
+      setTimeout(() => {
+        console.error('❌ Forced shutdown');
+        process.exit(1);
+      }, 10000);
+    };
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT',  shutdown);
+
+    // Catch unhandled rejections
+    process.on('unhandledRejection', (err) => {
+      console.error('❌ Unhandled Promise Rejection:', err);
+      shutdown();
+    });
+
+  } catch (error) {
+    console.error('❌ Failed to start server:', error);
+    process.exit(1);
+  }
+}
+
+startServer();
+
+module.exports = app;
