@@ -106,9 +106,11 @@ router.post('/login', [
     }
 
     const { email, password } = req.body;
+    console.log('Login attempt:', { email, password });
 
     // Find user with password
     const user = await User.findByEmail(email);
+    console.log('User found:', user);
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -126,6 +128,7 @@ router.post('/login', [
 
     // Validate password
     const isValidPassword = await User.validatePassword(password, user.password);
+    console.log('Is password valid:', isValidPassword);
     if (!isValidPassword) {
       return res.status(401).json({
         success: false,

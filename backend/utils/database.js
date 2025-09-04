@@ -65,8 +65,7 @@ const initializeDatabase = async () => {
       console.log('✅ Database initialization complete');
       return true;
     } else {
-      console.log('❌ Database initialization failed');
-      return false;
+      throw new Error('Database connection failed. Please check your database credentials in .env file.');
     }
   } catch (error) {
     console.error('❌ Database initialization error:', error.message);

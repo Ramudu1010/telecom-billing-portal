@@ -28,6 +28,9 @@ const app = express();
 // Security headers
 app.use(helmet());
 
+// Enable trust proxy for correct IP detection behind proxies (e.g., Nginx, React dev server)
+app.set('trust proxy', 1);
+
 // Rate limiting
 const limiter = rateLimit({
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS, 10) || 15 * 60 * 1000,

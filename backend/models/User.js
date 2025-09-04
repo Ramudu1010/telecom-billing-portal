@@ -43,6 +43,10 @@ class User {
       userData.customer_id = await this.generateCustomerId();
     }
 
+    // Set default role and status
+    userData.role = 'customer';
+    userData.status = 'active';
+
     const [id] = await db(this.tableName).insert(userData);
     return await this.findById(id);
   }
